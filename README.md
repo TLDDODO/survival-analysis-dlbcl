@@ -1,104 +1,167 @@
-# Survival Analysis in DLBCL: Cox vs MTLR with Multimodal Clinical Features
+# Survival Analysis in DLBCL: CoxPH vs MTLR
 
-## Overview
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3](https://img.shields.io/badge/Python-3-blue.svg)](https://www.python.org/)
 
-This project compares **Cox Proportional Hazard (CoxPH)** and **Multi-Task Logistic Regression (MTLR)** models for overall survival prediction in Diffuse Large B-Cell Lymphoma (DLBCL), using the Duke 2017 clinical cohort (n = 1,001).
+Compare Cox proportional hazards (CoxPH) and multi-task logistic regression (MTLR) for overall survival prediction in diffuse large B-cell lymphoma (DLBCL), using routine clinical variables and FISH biomarkers from a public real-world clinical cohort.
 
-A key focus is evaluating the **incremental predictive value of FISH biomarkers** (BCL2, BCL6, MYC) over clinical variables alone — while handling the non-random missingness (MNAR) inherent to FISH testing in clinical practice.
+## Research question and methodology
 
----
+**Question.** Do CoxPH and MTLR recover comparable overall-survival discrimination in DLBCL, and do BCL2 / BCL6 / MYC FISH calls add predictive value beyond clinical covariates when FISH testing is incomplete and clinically selective?
+
+**Design.** The analysis uses the public Duke 2017 DLBCL clinical table (`dlbcl_duke_2017`, Reddy et al., *Cell* 2017). The endpoint is overall survival in months. Vital status is mapped from `Censored` (`DECEASED` = 1, `LIVING` = 0). FISH fields are treated as missing-not-at-random: they are omitted from the main clinical model and evaluated only on the complete-FISH subset.
+
+Three routes isolate that FISH comparison:
+
+| Route | Cohort after the script’s complete-case filters | Features |
+|-------|--------------------------------------------------|----------|
+| Route 1 | Clinical complete cases from the full cohort | Clinical only |
+| Route 2 | Complete-FISH subset | Clinical only (fair baseline) |
+| Route 3 | Complete-FISH subset | Clinical + BCL2 / BCL6 / MYC FISH status |
+
+Route 2 vs Route 3 is the incremental FISH contrast. Route 1 vs Route 2 shows how restriction to the FISH-tested subset changes performance.
+
+```mermaid
+flowchart TD
+    A["Public cBioPortal table<br/>dlbcl_duke_2017 clinical TSV"] --> B["Load with pandas<br/>df.info / missing-count bar plot"]
+    B --> C["Missingness audit<br/>missingno heatmaps with vs without FISH"]
+    C --> D["Save missing_pattern_comparison.png"]
+    B --> E["Map Censored to Event<br/>drop rows missing OS or Event"]
+    E --> F["Feature set used by the models"]
+    F --> F1["Numeric: IPI, Age at Diagnosis, TMB nonsynonymous"]
+    F --> F2["Categorical: B symptoms, CNS status, initial treatment response,<br/>prognostic model, sex, testicular involvement, tumour purity"]
+    F --> F3["FISH: BCL2, BCL6, MYC status<br/>held out of the main clinical model"]
+    E --> G["Exploratory clinical CoxPH and MTLR block"]
+    G --> G1["Complete-case clinical matrix<br/>one-hot encode categoricals"]
+    G1 --> G2["StandardScaler on the full matrix<br/>then stratified 80/20 split, random_state=42"]
+    G2 --> G3["CoxPHFitter penalizer=0.1, l1_ratio=0.2"]
+    G2 --> G4["MTLR MLP 32-16, dropout=0.3<br/>LabTransDiscreteTime 60 bins"]
+    G3 --> H["C-index, KM risk quartiles, time-dependent AUC"]
+    G4 --> H
+    E --> I["train_models three-route comparison"]
+    I --> I1["Route 1 clinical full complete cases"]
+    I --> I2["Route 2 FISH subset clinical only"]
+    I --> I3["Route 3 FISH subset clinical + FISH"]
+    I1 --> J["Split first, then one-hot and align columns"]
+    I2 --> J
+    I3 --> J
+    J --> K["StandardScaler fit on train only"]
+    K --> L["CoxPH and MTLR on each route"]
+    L --> M["Train/test C-index table, heatmaps,<br/>FISH delta C-index Route 3 minus Route 2"]
+```
+
+### Modelling details encoded in `g17_multimodal_dlbcl.py`
+
+- **Leakage controls in the three-route block:** IPI subcomponents are excluded in favour of the IPI total score; `CNS Relapse` is excluded as a post-baseline event; mutation count is excluded in favour of TMB.
+- **Cox model:** `lifelines.CoxPHFitter(penalizer=0.1, l1_ratio=0.2)`.
+- **MTLR model:** `pycox.models.MTLR` with `torchtuples.practical.MLPVanilla`, hidden sizes `[32, 16]`, dropout `0.3`, Adam `lr=1e-3`, `weight_decay=0.01`, batch size 32, 100 epochs, 60 discrete time cuts.
+- **Metrics:** Harrell / time-dependent C-index, Kaplan–Meier curves by predicted-risk quartile, and `sksurv.metrics.cumulative_dynamic_auc` at the 25th, 50th, and 75th percentiles of observed event times.
+- **Split:** `train_test_split(..., test_size=0.2, random_state=42, stratify=event)`.
+
+The earlier exploratory Cox/MTLR block scales numeric features on the full complete-case matrix before splitting. The three-route `train_models()` function splits first and fits `StandardScaler` on the training fold only.
 
 ## Dataset
 
-- **Source:** Duke 2017 DLBCL Clinical Cohort (`dlbcl_duke_2017_clinical_data.tsv`)
-- **Endpoint:** Overall Survival (months)
-- **Censoring:** 0 = alive, 1 = deceased
-- **Key features:**
-  - *Numeric:* IPI score, Age at Diagnosis, TMB (nonsynonymous)
-  - *Categorical:* B Symptoms, CNS Status, Initial Treatment Response, Sex, Testicular Involvement, Tumour Purity, Prognostic Model
-  - *FISH biomarkers:* BCL2, BCL6, MYC Fish Status (87.5% missing, MNAR)
+The clinical table is **not committed**. Download it from the public study and place it next to the script.
 
----
+- **Study:** [Diffuse Large B-Cell Lymphoma (Duke, Cell 2017)](https://www.cbioportal.org/study/summary?id=dlbcl_duke_2017)
+- **Local filename expected by the script:** `dlbcl_duke_2017_clinical_data.tsv`
+- **Citation:** Reddy et al., *Genetic and Functional Drivers of Diffuse Large B Cell Lymphoma*, *Cell* 2017. PMID [28985567](https://pubmed.ncbi.nlm.nih.gov/28985567/)
+- **Source cohort size on cBioPortal:** 1,001 patients / 1,001 samples
 
-## Modelling Strategy
+Required columns used by the script:
 
-Three experimental routes were defined to isolate the effect of FISH data:
+- Identifiers / endpoint: `Overall Survival (Months)`, `Censored`
+- Numeric: `IPI`, `Age at Diagnosis`, `TMB (nonsynonymous)`
+- Categorical: `B Symptoms at Diagnosis`, `CNS Status`, `Initial Treatment Response`, `Prognostic Model`, `Sex`, `Testicular Involvement`, `Tumor Purity`
+- FISH: `BCL2 Fish Status`, `BCL6 Fish Status`, `MYC Fish Status`
 
-| Route | Dataset | Features |
-|-------|---------|----------|
-| Route 1 | Full cohort (n ≈ 950) | Clinical only |
-| Route 2 | FISH subset (n ≈ 125) | Clinical only (fair baseline) |
-| Route 3 | FISH subset (n ≈ 125) | Clinical + FISH |
+These records are de-identified public research data. Do not add direct identifiers, local hospital extracts, or other restricted clinical files to this repository.
 
-Comparing Route 2 vs Route 3 isolates the **incremental value of FISH** while controlling for sample selection bias.
+## Verified findings
 
----
+The figures below were obtained by executing the committed analysis logic on the public cBioPortal `dlbcl_duke_2017` clinical table, using the same column names and filters as `g17_multimodal_dlbcl.py`. The TSV itself remains outside git.
 
-## Methods
+### Cohort accounting
 
-- **Missing data:** FISH variables excluded from main model (MNAR, 87.5% missing); IPI total score retained over subcomponents to avoid multicollinearity
-- **Preprocessing:** One-hot encoding, StandardScaler fit on train set only, stratified 80/20 split
-- **Cox model:** `lifelines.CoxPHFitter` with elastic net regularisation (penalizer=0.1, l1_ratio=0.2)
-- **MTLR model:** `pycox` MTLR with MLP backbone ([32, 16] nodes, dropout=0.3, 60 discrete time intervals)
-- **Evaluation:** C-index (concordance), time-dependent AUC at Q1/Q2/Q3 of event times
+| Quantity | Verified value |
+|----------|----------------|
+| Source patients | 1,001 |
+| FISH observed for BCL2, BCL6, and MYC | 125 / 1,001 (876 / 1,001 missing; 87.5%) |
+| Rows remaining after dropping missing OS or `Censored` | 962 (305 events, 657 censored) |
+| Complete FISH among those 962 rows | 112 |
+| Route 1 complete-case clinical cohort | 505 (145 events) |
+| Route 2 / Route 3 complete-case FISH subset | 69 (24 events) |
 
----
+The modelling *n* is smaller than the source cohort because the script uses complete-case filtering on the selected covariates, including IPI and the genomic prognostic-model label.
 
-## Key Results
+### CoxPH C-index, three-route comparison
+
+Cox fits with `random_state=42` reproduced identically on repeat execution:
 
 | Model | Route | Train C-index | Test C-index |
-|-------|-------|:---:|:---:|
-| Cox | Route 1 (clinical, full) | 0.83 | 0.88 |
-| MTLR | Route 1 (clinical, full) | 0.94 | 0.84 |
-| Cox | Route 2 (clinical, FISH subset) | 0.84 | 0.54 |
-| MTLR | Route 2 (clinical, FISH subset) | 0.98 | 0.63 |
-| Cox | Route 3 (clinical + FISH) | — | ↓ vs Route 2 |
-| MTLR | Route 3 (clinical + FISH) | — | ↓ vs Route 2 |
+|-------|-------|:-------------:|:------------:|
+| CoxPH | Route 1: clinical, full complete cases (*n* = 505) | 0.834 | 0.885 |
+| CoxPH | Route 2: clinical, FISH subset (*n* = 69) | 0.826 | 0.500 |
+| CoxPH | Route 3: clinical + FISH, FISH subset (*n* = 69) | 0.838 | 0.542 |
 
-**Key finding:** Adding FISH biomarkers did **not** improve predictive performance. The FISH-tested subset is small and selectively biased (high-risk patients only), introducing selection bias that degrades model generalisation. Clinical variables alone (IPI, age, treatment response) are sufficient for robust survival prediction in this cohort.
+On this public table, Route 1 CoxPH test discrimination is substantially higher than either FISH-subset route. Adding FISH changed the Route 2 → Route 3 CoxPH test C-index from 0.500 to 0.542. The FISH-route test sets are small, so that delta should be read as a sample-limited contrast, not as a stable clinical claim.
 
----
+The exploratory clinical CoxPH block, which uses the same 505-row complete-case matrix, reproduced train C-index 0.834 and test C-index 0.885. Time-dependent AUCs on that block were 0.878 at 16.4 months, 0.919 at 28.3 months, and 0.932 at 63.2 months.
 
-## Dependencies
+### MTLR
+
+The committed MTLR training loop does **not** set a NumPy / PyTorch seed. Repeat execution of the same script on the same table produced different MTLR C-index values. Two verification runs gave:
+
+| Model | Route | Run A train / test | Run B train / test |
+|-------|-------|--------------------|--------------------|
+| MTLR | Route 1 | 0.871 / 0.874 | 0.876 / 0.866 |
+| MTLR | Route 2 | 0.899 / 0.469 | 0.869 / 0.347 |
+| MTLR | Route 3 | 0.874 / 0.347 | 0.920 / 0.653 |
+
+MTLR can reach Route 1 test C-index in the same high range as CoxPH, but FISH-route MTLR scores moved sharply between unseeded runs. This repository therefore treats CoxPH numbers as the reproducible headline metrics and treats MTLR numbers as run-dependent until a seed is added in a later analysis change.
+
+## Repository structure
+
+| Path | Role |
+|------|------|
+| [`g17_multimodal_dlbcl.py`](g17_multimodal_dlbcl.py) | Full analysis script exported from Colab: missingness plots, CoxPH, MTLR, and the three-route comparison |
+| [`requirements.txt`](requirements.txt) | Python dependencies imported by the script |
+| [`README.md`](README.md) | Study question, workflow, verified findings, and reproduction notes |
+| [`LICENSE`](LICENSE) | MIT license |
+| [`.gitignore`](.gitignore) | OS junk, Python/Jupyter caches, local TSV extracts, and the runtime missingness figure |
+
+There is no notebook file in this repository. `g17_multimodal_dlbcl.ipynb` is not present. The script writes `missing_pattern_comparison.png` at runtime; that figure is generated locally and is not stored in git.
+
+## Quick start
 
 ```bash
-pip install lifelines pycox torchtuples scikit-survival missingno
+git clone https://github.com/TLDDODO/survival-analysis-dlbcl.git
+cd survival-analysis-dlbcl
+python3 -m pip install -r requirements.txt
 ```
 
----
-
-## How to Run
-
-1. Download `dlbcl_duke_2017_clinical_data.tsv` from [cBioPortal – Duke 2017](https://www.cbioportal.org/)
-2. Place the `.tsv` file in the same directory as the script
-3. Run in Google Colab or Jupyter Notebook:
+1. Open the [Duke 2017 clinical data page](https://www.cbioportal.org/study/clinicalData?id=dlbcl_duke_2017) and download the clinical table.
+2. Save it as `dlbcl_duke_2017_clinical_data.tsv` in the repository root.
+3. Run the analysis:
 
 ```bash
-# In Colab
-python g17_multimodal_dlbcl.py
-
-# Or open as notebook in Jupyter
-jupyter notebook g17_multimodal_dlbcl.ipynb
+python3 g17_multimodal_dlbcl.py
 ```
 
----
+The script prints cohort sizes, CoxPH summaries, C-index values, time-dependent AUCs, and the three-route summary table. It also writes `missing_pattern_comparison.png`.
 
-## Project Structure
+Google Colab remains a valid environment: upload the script and TSV, install `requirements.txt`, and run the cells. The original Colab `!pip` line is commented so the same file can run as ordinary Python.
 
-```
-├── g17_multimodal_dlbcl.py       # Main analysis script
-├── README.md                      # This file
-└── missing_pattern_comparison.png # Generated figure (missing data heatmap)
-```
+## Reproducibility notes
 
----
+- Place the TSV in the working directory; the script reads `dlbcl_duke_2017_clinical_data.tsv` by relative path.
+- CoxPH results above used the public table and the script’s `random_state=42` split.
+- MTLR results are not seed-controlled in the current script.
+- Re-download the clinical table from cBioPortal rather than copying values from this README into a new extract.
 
-## Clinical Implications
+## License
 
-- FISH testing in clinical practice is **not random** — it is selectively ordered for high-risk patients, making FISH data MNAR by design
-- Models trained on FISH subsets inherit this selection bias, reducing generalisability to the broader population
-- Routine clinical variables capture most prognostic information in DLBCL; FISH adds value in molecular subtyping but not necessarily in population-level survival modelling
+This project is released under the [MIT License](LICENSE). Copyright (c) 2026 Yu Chen.
 
----
-
-*Academic project — NUS MSc Precision Health and Medicine, 2025–2026*
+Academic project, NUS MSc Precision Health and Medicine, 2025–2026.

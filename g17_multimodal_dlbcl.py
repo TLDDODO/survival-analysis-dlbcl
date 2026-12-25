@@ -95,7 +95,8 @@ There are two main mechanisms for missingness:
 
 """
 
-!pip install lifelines pycox torchtuples scikit-survival -q
+# Colab original: !pip install lifelines pycox torchtuples scikit-survival -q
+# Local / script runs: pip install -r requirements.txt
 
 from lifelines import CoxPHFitter, KaplanMeierFitter
 from lifelines.utils import concordance_index
@@ -404,7 +405,10 @@ summary = pd.DataFrame([
     ['MTLR', 'Route 3', result_fish_full['mtlr_train'], result_fish_full['mtlr_test']],
 ], columns=['Model', 'Dataset', 'Train C-index', 'Test C-index'])
 
-display(summary)
+try:
+    display(summary)
+except NameError:
+    print(summary.to_string(index=False))
 
 # Key comparison: FISH value
 print(f"\nFISH Feature Impact:")
