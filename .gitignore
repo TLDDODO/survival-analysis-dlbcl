@@ -1,0 +1,43 @@
+# OS junk
+desktop.ini
+Desktop.ini
+Thumbs.db
+ehthumbs.db
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+env/
+ENV/
+
+# Jupyter / IPython
+.ipynb_checkpoints/
+profile_default/
+ipython_config.py
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local clinical extracts and runtime figures (not committed)
+dlbcl_duke_2017_clinical_data.tsv
+missing_pattern_comparison.png
+
+# Environment / secrets
+.env
+.env.*
