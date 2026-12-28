@@ -41,7 +41,9 @@ plt.tight_layout
 - Censoring: 0 = alive, 1 = deceased
 - Features:
   - Numeric: IPI, Age at Diagnosis, TMB
-  - Categorical: B Symptoms, CNS Status, Initial Treatment Response, etc.
+  - Categorical: B Symptoms, CNS Status, Prognostic Model, Sex,
+    Testicular Involvement, Tumor Purity
+  - Excluded: Initial Treatment Response (post-treatment information)
 - Two modeling routes:
   1. Route A – All samples, FISH missing → Unknown
   2. Route B – Subset with complete FISH data only
@@ -119,7 +121,7 @@ import numpy as np
 from sksurv.metrics import cumulative_dynamic_auc
 
 """### Feature Selection  
-Exclude IPI subcomponents to avoid multicollinearity, FISH data due to 87.5% missingness (requiring separate analysis), central nervous system recurrence as a future event (to prevent data leakage), and mutation counts given the superiority of TMB (mutation/Mb standardized).
+Exclude IPI subcomponents to avoid multicollinearity, FISH data due to 87.5% missingness (requiring separate analysis), central nervous system recurrence as a future event (to prevent data leakage), Initial Treatment Response because it is known only after therapy (post-treatment leakage), and mutation counts given the superiority of TMB (mutation/Mb standardized).
 
 """
 
@@ -127,9 +129,10 @@ Exclude IPI subcomponents to avoid multicollinearity, FISH data due to 87.5% mis
 time_col = 'Overall Survival (Months)'
 event_col = 'Event'
 numeric_features = ['IPI', 'Age at Diagnosis', 'TMB (nonsynonymous)']
+# Initial Treatment Response is recorded after therapy. It is not a baseline
+# covariate and is left out of every CoxPH / MTLR feature list below.
 categorical_features = ['B Symptoms at Diagnosis', 'CNS Status',
-             'Initial Treatment Response', 'Prognostic Model',
-             'Sex', 'Testicular Involvement', 'Tumor Purity']
+             'Prognostic Model', 'Sex', 'Testicular Involvement', 'Tumor Purity']
 
 # Prepare
 df_clean = df[numeric_features + categorical_features + [time_col, event_col]].dropna()
@@ -280,8 +283,10 @@ for t, auc in zip(eval_times, aucs_mtlr):
 time_col = 'Overall Survival (Months)'
 event_col = 'Event'
 numeric_features = ['IPI', 'Age at Diagnosis', 'TMB (nonsynonymous)']
+# Same exclusion as the exploratory block: Initial Treatment Response is
+# post-treatment information and is not a modeling feature on any route.
 categorical_features = [
-    'B Symptoms at Diagnosis', 'CNS Status', 'Initial Treatment Response',
+    'B Symptoms at Diagnosis', 'CNS Status',
     'Prognostic Model', 'Sex', 'Testicular Involvement', 'Tumor Purity'
 ]
 fish_features = ['BCL2 Fish Status', 'BCL6 Fish Status', 'MYC Fish Status']
@@ -469,26 +474,20 @@ for bar, val in zip(bars, [delta_cox, delta_mtlr]):
 plt.tight_layout()
 plt.show()
 
-"""Route A (Clinical only)
+"""Routes 1–3
 
-C-index: Cox 0.83 → 0.88，MTLR 0.94 → 0.84
-
-AUC (16–63 mo): 均 > 0.8，说明基于临床变量的模型具有良好的区分能力。
-
-Interpretation:
-临床变量（如 IPI、年龄、治疗反应等）已能捕捉大部分预后信息。Cox 模型表现稳健、泛化良好；MTLR 模型在训练集稍过拟合，但在测试集仍保持较高性能。
-→ 说明临床因素足以支撑生存预测。
-
-Route B (Clinical + FISH)
-
-C-index: Cox 0.84 → 0.54，MTLR 0.98 → 0.63
-
-AUC: 均在 0.45–0.58 之间，预测能力明显下降。
+Initial Treatment Response is not a covariate. It is observed after treatment
+and would leak post-baseline information into a model of overall survival.
+The printed C-index table is the result for the feature lists above.
+Do not reuse C-index figures from runs that still included that column.
 
 Interpretation:
-尽管 FISH 指标（BCL2/BCL6/MYC）理论上与分子亚型相关，但其缺失为 MNAR（仅高危患者检测），导致数据子集样本量骤减且选择性偏倚明显。
-在这种小样本、偏态数据下，Cox 模型泛化失效，MTLR 出现过拟合。
-→ FISH 信息在当前数据规模下并未提升模型性能，反而引入偏差。
+Baseline clinical variables (IPI, age, symptoms, and the other covariates
+listed above) are the clinical model. FISH status is compared only inside
+the complete-FISH subset. That subset is small and selectively tested, so a
+Route 2 → Route 3 change in C-index is a sample-limited contrast.
+临床变量只保留基线时已知的信息；治疗反应是治疗后才知道的，已从全部路线剔除。
+FISH（BCL2/BCL6/MYC）缺失为 MNAR，只在完整 FISH 子集里和临床基线比较。
 
 生存分析的y不是单一标签，而是一个由生存时间和事件状态组成的二维结构。因此，生存分析的数据要分成X、y_time、y_event三个部分
 """
