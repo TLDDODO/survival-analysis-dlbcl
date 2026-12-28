@@ -21,6 +21,8 @@ Three routes isolate that FISH comparison:
 
 Route 2 vs Route 3 is the incremental FISH contrast. Route 1 vs Route 2 shows how restriction to the FISH-tested subset changes performance.
 
+Initial Treatment Response is excluded because it is known only after treatment.
+
 ```mermaid
 flowchart TD
     A["Public cBioPortal table<br/>dlbcl_duke_2017 clinical TSV"] --> B["Load with pandas<br/>df.info / missing-count bar plot"]
@@ -29,7 +31,7 @@ flowchart TD
     B --> E["Map Censored to Event<br/>drop rows missing OS or Event"]
     E --> F["Feature set used by the models"]
     F --> F1["Numeric: IPI, Age at Diagnosis, TMB nonsynonymous"]
-    F --> F2["Categorical: B symptoms, CNS status, initial treatment response,<br/>prognostic model, sex, testicular involvement, tumour purity"]
+    F --> F2["Categorical: B symptoms, CNS status, prognostic model,<br/>sex, testicular involvement, tumour purity"]
     F --> F3["FISH: BCL2, BCL6, MYC status<br/>held out of the main clinical model"]
     E --> G["Exploratory clinical CoxPH and MTLR block"]
     G --> G1["Complete-case clinical matrix<br/>one-hot encode categoricals"]
@@ -52,7 +54,7 @@ flowchart TD
 
 ### Modelling details encoded in `g17_multimodal_dlbcl.py`
 
-- **Leakage controls in the three-route block:** IPI subcomponents are excluded in favour of the IPI total score; `CNS Relapse` is excluded as a post-baseline event; mutation count is excluded in favour of TMB.
+- **Leakage controls in the exploratory block and the three-route block:** `CNS Relapse` is excluded as a post-baseline event; IPI subcomponents are excluded in favour of the IPI total score; mutation count is excluded in favour of TMB.
 - **Cox model:** `lifelines.CoxPHFitter(penalizer=0.1, l1_ratio=0.2)`.
 - **MTLR model:** `pycox.models.MTLR` with `torchtuples.practical.MLPVanilla`, hidden sizes `[32, 16]`, dropout `0.3`, Adam `lr=1e-3`, `weight_decay=0.01`, batch size 32, 100 epochs, 60 discrete time cuts.
 - **Metrics:** Harrell / time-dependent C-index, Kaplan–Meier curves by predicted-risk quartile, and `sksurv.metrics.cumulative_dynamic_auc` at the 25th, 50th, and 75th percentiles of observed event times.
@@ -73,14 +75,16 @@ Required columns used by the script:
 
 - Identifiers / endpoint: `Overall Survival (Months)`, `Censored`
 - Numeric: `IPI`, `Age at Diagnosis`, `TMB (nonsynonymous)`
-- Categorical: `B Symptoms at Diagnosis`, `CNS Status`, `Initial Treatment Response`, `Prognostic Model`, `Sex`, `Testicular Involvement`, `Tumor Purity`
+- Categorical: `B Symptoms at Diagnosis`, `CNS Status`, `Prognostic Model`, `Sex`, `Testicular Involvement`, `Tumor Purity`
 - FISH: `BCL2 Fish Status`, `BCL6 Fish Status`, `MYC Fish Status`
 
 These records are de-identified public research data. Do not add direct identifiers, local hospital extracts, or other restricted clinical files to this repository.
 
 ## Verified findings
 
-The figures below were obtained by executing the committed analysis logic on the public cBioPortal `dlbcl_duke_2017` clinical table, using the same column names and filters as `g17_multimodal_dlbcl.py`. The TSV itself remains outside git.
+The figures below were obtained by executing `g17_multimodal_dlbcl.py` twice on the public cBioPortal `dlbcl_duke_2017` clinical table. Rows were ordered by patient ID. The TSV itself remains outside git.
+
+CoxPH train and test C-indexes were identical across the two runs. MTLR was not seeded, and its C-indexes moved between the same two runs.
 
 ### Cohort accounting
 
@@ -90,36 +94,38 @@ The figures below were obtained by executing the committed analysis logic on the
 | FISH observed for BCL2, BCL6, and MYC | 125 / 1,001 (876 / 1,001 missing; 87.5%) |
 | Rows remaining after dropping missing OS or `Censored` | 962 (305 events, 657 censored) |
 | Complete FISH among those 962 rows | 112 |
-| Route 1 complete-case clinical cohort | 505 (145 events) |
-| Route 2 / Route 3 complete-case FISH subset | 69 (24 events) |
+| Route 1 complete-case clinical cohort | 523 (159 events) |
+| Route 2 / Route 3 complete-case FISH subset | 75 (30 events) |
 
 The modelling *n* is smaller than the source cohort because the script uses complete-case filtering on the selected covariates, including IPI and the genomic prognostic-model label.
 
+In the 75-row FISH subset, `CNS Status` is `No` for every row, so one-hot encoding with `drop_first=True` adds no CNS column on Routes 2 and 3.
+
 ### CoxPH C-index, three-route comparison
 
-Cox fits with `random_state=42` reproduced identically on repeat execution:
+Cox fits with `random_state=42` were identical on both executions of the updated script. Values below are the script’s three-decimal printout. Unrounded summary values for Route 1 were train 0.763560 and test 0.789136.
 
 | Model | Route | Train C-index | Test C-index |
 |-------|-------|:-------------:|:------------:|
-| CoxPH | Route 1: clinical, full complete cases (*n* = 505) | 0.834 | 0.885 |
-| CoxPH | Route 2: clinical, FISH subset (*n* = 69) | 0.826 | 0.500 |
-| CoxPH | Route 3: clinical + FISH, FISH subset (*n* = 69) | 0.838 | 0.542 |
+| CoxPH | Route 1: clinical, full complete cases (*n* = 523, 159 events; test *n* = 105, 32 events) | 0.764 | 0.789 |
+| CoxPH | Route 2: clinical, FISH subset (*n* = 75, 30 events; test *n* = 15, 6 events) | 0.804 | 0.683 |
+| CoxPH | Route 3: clinical + FISH, FISH subset (*n* = 75, 30 events; test *n* = 15, 6 events) | 0.817 | 0.750 |
 
-On this public table, Route 1 CoxPH test discrimination is substantially higher than either FISH-subset route. Adding FISH changed the Route 2 → Route 3 CoxPH test C-index from 0.500 to 0.542. The FISH-route test sets are small, so that delta should be read as a sample-limited contrast, not as a stable clinical claim.
+Adding FISH changed the Route 2 → Route 3 CoxPH test C-index from 0.683 to 0.750 (+0.067). The FISH-route test set is 15 patients and 6 events, so that delta is a sample-limited contrast, not a stable clinical claim.
 
-The exploratory clinical CoxPH block, which uses the same 505-row complete-case matrix, reproduced train C-index 0.834 and test C-index 0.885. Time-dependent AUCs on that block were 0.878 at 16.4 months, 0.919 at 28.3 months, and 0.932 at 63.2 months.
+The exploratory clinical CoxPH block uses the same 523-row matrix but standardizes numeric columns on the full complete-case matrix before the split. On this table it reproduced the Route 1 C-indexes: train 0.764 and test 0.789. Time-dependent AUCs on that block were 0.737 at 13.3 months, 0.783 at 38.3 months, and 0.841 at 80.2 months.
 
 ### MTLR
 
-The committed MTLR training loop does **not** set a NumPy / PyTorch seed. Repeat execution of the same script on the same table produced different MTLR C-index values. Two verification runs gave:
+The committed MTLR training loop does **not** set a NumPy / PyTorch seed. The same two executions of the script that fixed the CoxPH numbers produced different MTLR C-indexes. Figures below are that pair of runs, printed to three decimals by the script.
 
 | Model | Route | Run A train / test | Run B train / test |
 |-------|-------|--------------------|--------------------|
-| MTLR | Route 1 | 0.871 / 0.874 | 0.876 / 0.866 |
-| MTLR | Route 2 | 0.899 / 0.469 | 0.869 / 0.347 |
-| MTLR | Route 3 | 0.874 / 0.347 | 0.920 / 0.653 |
+| MTLR | Route 1 | 0.793 / 0.744 | 0.796 / 0.765 |
+| MTLR | Route 2 | 0.837 / 0.600 | 0.812 / 0.667 |
+| MTLR | Route 3 | 0.869 / 0.783 | 0.867 / 0.683 |
 
-MTLR can reach Route 1 test C-index in the same high range as CoxPH, but FISH-route MTLR scores moved sharply between unseeded runs. This repository therefore treats CoxPH numbers as the reproducible headline metrics and treats MTLR numbers as run-dependent until a seed is added in a later analysis change.
+The exploratory MTLR block, which uses the pre-split scaling, also moved: Run A train/test 0.791/0.764 and Run B 0.797/0.740. FISH-route MTLR scores still move between unseeded runs. This repository treats CoxPH numbers as the reproducible headline metrics and treats MTLR numbers as run-dependent until a seed is added in a later analysis change.
 
 ## Repository structure
 
@@ -155,10 +161,11 @@ Google Colab remains a valid environment: upload the script and TSV, install `re
 
 ## Reproducibility notes
 
-- Place the TSV in the working directory; the script reads `dlbcl_duke_2017_clinical_data.tsv` by relative path.
-- CoxPH results above used the public table and the script’s `random_state=42` split.
+- Place the TSV in the working directory; the script reads `dlbcl_duke_2017_clinical_data.tsv` by relative path. It does not sort rows. `train_test_split` uses row order, so a file in a different order can change the C-index without changing the cohort definition.
+- The CoxPH results above used the public table ordered by patient ID and the script’s `random_state=42` split.
+- This verification used Python 3.12, lifelines 0.30.3, and scikit-learn 1.9.1. Requirements in `requirements.txt` remain unpinned.
 - MTLR results are not seed-controlled in the current script.
-- Re-download the clinical table from cBioPortal rather than copying values from this README into a new extract.
+- Re-download the clinical table from cBioPortal rather than copying values from this README into a new extract. The local table used for the numbers above was assembled from the cBioPortal clinical-data API using the study’s display names. It is not a byte-for-byte copy of a browser download.
 
 ## License
 
